@@ -1,0 +1,225 @@
+import asyncio
+import json
+from typing import Literal
+
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+# ---------------------- GIVEN: do not change ----------------------
+RAW_TICKETS = [
+    {"id": 1, "title": "  Login fails  ", "priority": "HIGH", "body": "Users cannot log in after a password reset."},
+    {"id": 2, "title": "Slow search", "priority": "medium", "body": "Search takes 8 seconds on the help centre."},
+    {"id": 3, "title": "Slow search", "priority": "medium", "body": "Search takes 8 seconds on the help centre."},
+    {"id": 4, "title": "   ", "priority": "low", "body": "Blank title."},
+    {"id": 5, "title": "Refund missing", "priority": "Critical", "body": "Refund approved 10 days ago, not received."},
+    {"id": 6, "title": "Export broken", "priority": "urgent", "body": "CSV export returns 500."},
+    {"title": "No id", "priority": "low", "body": "Missing id field."},
+]
+# -------------------------------------------------------------------
+
+
+class TicketSummary(BaseModel):
+    severity: Literal["low", "medium", "high", "critical"]
+    category: str
+    summary: str
+
+
+class LLMCallFailed(Exception):
+    """No valid model output within the allowed attempts."""
+
+
+INPUT_PRICE_PER_M = 1.0   # USD per 1M input tokens
+OUTPUT_PRICE_PER_M = 10.0  # USD per 1M output tokens
+
+_GOOD = json.dumps({"severity": "high", "category": "account", "summary": "Customer issue summarised."})
+_SCRIPT = {1: [_GOOD], 2: ["Here you go: {severity, _GOOD}", 4: ["HANG", "not json"]}
+
+
+class FakeLLM:
+    """Scripted async model. 'HANG' never returns in time. Every returned call uses 800 in / 150 out tokens."""
+
+    def __init__(self):
+        self.calls = {}
+
+    async def complete(self, ticket_id, prompt):
+        n = self.calls.get(ticket_id, 0)
+        self.calls[ticket_id] = n + 1
+        script = _SCRIPT.get(ticket_id, [_GOOD])
+        text = script[min(n, len(script) - 1)]
+        if text == "HANG":
+            await asyncio.sleep(10)
+        return {"text": text, "input_tokens": 800, "output_tokens": 150}
+
+
+LLM = FakeLLM()
+
+
+def get_llm() -> FakeLLM:
+    """FastAPI dependency that provides the model client."""
+    return LLM
+
+
+# -------------------------------------------------------------------
+
+# TODO 1: Ticket model
+# - fields: id: int, title: str (min_length=1), priority: Literal["low","medium",
+#   "high","critical"], body: str
+# - strip whitespace from every string (ConfigDict(str_strip_whitespace=True))
+# - a field_validator(mode="before") that lower-cases priority ("HIGH" -> "high")
+class Ticket(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    id: int
+    title: str = Field(min_length=1)
+    priority: Literal["low", "medium", "high", "critical"]
+    body: str
+
+    @field_validator("priority", mode="before")
+    @classmethod
+    def normalize_priority(cls, value):
+        if isinstance(value, str):
+            return value.lower()
+        return value
+
+
+def load_tickets(rows: list[dict]) -> dict[int, Ticket]:
+    """TODO 2: validate every row with Ticket.
+    Skip rows that fail validation, skip duplicate ids (keep the first one),
+    and return a dict ticket_id -> Ticket."""
+    tickets: dict[int, Ticket] = {}
+    for row in rows:
+        try:
+            ticket = Ticket.model_validate(row)
+        except ValidationError:
+            continue
+        if ticket.id not in tickets:
+            tickets[ticket.id] = ticket
+    return tickets
+
+
+TICKETS = load_tickets(RAW_TICKETS)
+TELEMETRY: list[dict] = []
+
+
+# TODO 3: SummaryResponse model with these fields:
+# - ticket_id: int, summary: TicketSummary, attempts: int,
+#   input_tokens: int, output_tokens: int, cost_usd: float
+class SummaryResponse(BaseModel):
+    ticket_id: int
+    summary: TicketSummary
+    attempts: int
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+
+
+async def summarize_ticket(
+    ticket: Ticket,
+    llm: FakeLLM,
+    max_attempts: int = 3,
+    timeout_s: float = 0.2,
+) -> SummaryResponse:
+    """TODO 4: production-safe LLM call.
+    - prompt the model with the ticket title and body
+    - wrap each call in asyncio.wait_for(..., timeout_s); a timeout moves to the
+      next attempt
+    - validate output with TicketSummary.model_validate_json; ValidationError moves
+      to the next attempt
+    - add up tokens over all returned attempts and compute cost_usd from the given
+      prices
+    - return a SummaryResponse; raise LLMCallFailed after max_attempts"""
+    prompt = f"Title: {ticket.title}\nBody: {ticket.body}"
+    total_in = 0
+    total_out = 0
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            raw = await asyncio.wait_for(
+                llm.complete(ticket.id, prompt),
+                timeout=timeout_s,
+            )
+        except TimeoutError:
+            continue
+
+        total_in += int(raw.get("input_tokens", 0))
+        total_out += int(raw.get("output_tokens", 0))
+
+        try:
+            parsed = TicketSummary.model_validate_json(raw.get("text", ""))
+        except ValidationError:
+            continue
+
+        cost_usd = (
+            total_in * INPUT_PRICE_PER_M / 1_000_000
+            + total_out * OUTPUT_PRICE_PER_M / 1_000_000
+        )
+        return SummaryResponse(
+            ticket_id=ticket.id,
+            summary=parsed,
+            attempts=attempt,
+            input_tokens=total_in,
+            output_tokens=total_out,
+            cost_usd=cost_usd,
+        )
+
+    raise LLMCallFailed(
+        f"Failed to summarize ticket {ticket.id} after {max_attempts} attempts"
+    )
+
+
+app = FastAPI(title="Atlas Ticket Summary Service")
+
+
+# TODO 5: POST /summarize/{ticket_id}
+# - async endpoint, response_model=SummaryResponse, model client injected with
+#   Depends(get_llm)
+# - 404 if the ticket does not exist
+# - 502 if summarize_ticket raises LLMCallFailed
+# - on success, append {"ticket_id", "attempts", "cost_usd"} to TELEMETRY and
+#   return the response
+@app.post("/summarize/{ticket_id}", response_model=SummaryResponse)
+async def summarize_endpoint(
+    ticket_id: int,
+    llm: FakeLLM = Depends(get_llm),
+) -> SummaryResponse:
+    ticket = TICKETS.get(ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+
+    try:
+        response = await summarize_ticket(ticket, llm)
+    except LLMCallFailed as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    TELEMETRY.append({
+        "ticket_id": response.ticket_id,
+        "attempts": response.attempts,
+        "cost_usd": response.cost_usd,
+    })
+    return response
+
+
+# TODO 6: write 2 tests using TestClient(app)
+# - test_summarize_returns_summary_and_cost: ticket 1 -> 200, attempts == 1,
+#   cost_usd > 0
+# - test_unknown_ticket_returns_404: ticket 999 -> 404
+def test_summarize_returns_summary_and_cost():
+    client = TestClient(app)
+    res = client.post("/summarize/1")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["attempts"] == 1
+    assert data["cost_usd"] > 0
+
+
+def test_unknown_ticket_returns_404():
+    client = TestClient(app)
+    res = client.post("/summarize/999")
+    assert res.status_code == 404
+```[cite: 22]
+
+### Notes on Edge Cases & Behavior
+* **Whitespace stripping order in `Ticket`:** Because `str_strip_whitespace=True` is set on `model_config`, Pydantic strips leading/trailing spaces on string fields (such as `"   "` becoming `""`), so `min_length=1` properly rejects blank titles like row 4[cite: 22].
+* **Token accumulation on failed/invalid attempts:** `summarize_ticket` sums `input_tokens` and `output_tokens` across all attempts that actually return a response, while skipping attempts that time out (`TimeoutError`) or fail JSON/schema validation (`ValidationError`)[cite: 22].
+* **Clean test isolation:** If you run `test_summarize_returns_summary_and_cost` repeatedly in the same process, keep in mind `FakeLLM.calls` and `TELEMETRY` are module-level state—resetting or overriding `get_llm` in tests can prevent cross-test coupling if needed[cite: 22].
