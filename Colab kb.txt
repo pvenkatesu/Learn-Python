@@ -1,0 +1,206 @@
+https://colab.research.google.com/drive/1EKOMjNobXOpCr-nbPpVSYZ9gLyS5GDb4?usp=sharing
+
+uv init --package --name atlas
+
+uv add --dev ruff pytest pytest-cov
+
+https://github.com/taran2121/atlas-project.git
+
+git config user.name <Your username>
+
+git config user.email <Email>
+
+
+Day 3:
+
+https://colab.research.google.com/drive/1CaISeH_aNnQvkJYYazVB-W9anY00y4j1?usp=sharing
+
+uv add pandas pyarrow httpx pydantic pydantic-settings pyyaml
+
+Give me standalone python script based on the provided context which i can run to generate files in data folder.... this data folder will be used further for knowedge base, doing various operations on the data as provided in the example.... The attached context is basically the downloaded colab notebook as py file
+
+
+Day 4:
+
+https://colab.research.google.com/drive/1N3jO3Ct0nxiIf1s0UAZSaFi5Ja_pUPKp?usp=sharing
+
+Day 5:
+
+https://colab.research.google.com/drive/1rzvfaCKqRaNzQNgY1t8o_VI57oLp5WpR?usp=sharing
+
+
+# --- OpenAI Prompt Caching Demonstration ---
+async def demo_openai_prompt_caching():
+    # OpenAI's prompt caching requires a prefix of at least 1,024 tokens to kick in.
+    # We construct a large context using our existing tickets.
+    large_context = " ".join(TICKETS) * 15
+    messages = [
+        {"role": "system", "content": "You are a precise analyzer. Use this background context to answer questions: " + large_context},
+        {"role": "user", "content": "What is the main topic of these tickets? Be extremely brief."}
+    ]
+
+    print("--- Demonstrating OpenAI Prompt Caching ---")
+
+    # First call: Cold run (no cache hits)
+    print("Sending first call (cold run)... [waiting for API response]")
+    r1 = llm.chat.completions.create(model=MODEL, messages=messages, temperature=0, max_tokens=20)
+    u1 = r1.usage
+    cached_in_r1 = getattr(u1.prompt_tokens_details, "cached_tokens", 0) or 0
+    print(f"Run 1 - Total Input Tokens: {u1.prompt_tokens}, Cached Input Tokens: {cached_in_r1}")
+
+    # Second call: Warm run (exact same prompt prefix should hit the cache)
+    print("\nSending second call (warm run)... [waiting for API response]")
+    r2 = llm.chat.completions.create(model=MODEL, messages=messages, temperature=0, max_tokens=20)
+    u2 = r2.usage
+    cached_in_r2 = getattr(u2.prompt_tokens_details, "cached_tokens", 0) or 0
+    print(f"Run 2 - Total Input Tokens: {u2.prompt_tokens}, Cached Input Tokens: {cached_in_r2}")
+    print(f"Saved {cached_in_r2} input tokens via OpenAI's automatic prompt caching!")
+
+# Execute the demo directly using Colab's top-level await support
+await demo_openai_prompt_caching()
+
+
+
+
+cd .\playground
+npm init -y
+npm install --save-dev typescript'
+
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned
+
+
+
+I want to implement Try it 1 from the provide context. Put backend code in src (where backend code resides... put frontend code in src in frontend folder....
+first only implement API calling without cors middleware or proxy.
+
+
+Day 10:
+
+First i want to cleanup the repo structure
+
+1) I want two folders: one named backend and other named frontend
+2) All python code goes in backend, all React code goes in frontend
+3) data folder outside frontend and backend so that will act as common data for both frontend and backend exercises
+4) within each folder: I want one playground folder where all individual demo, try it exercises code will be present which will be covered across the classes. And one src folder which will be used for evolving atlas project. So both backend and frontend will have playground and src folders respectively.
+5) docs folder to store the pdfs, any other documentations
+
+Make relevant code changes so that our latest demos are working based on until Day 9.
+
+My current backend and frontend serves the demos.. so they should be pointed to playgrounds....
+
+also create separate .env for backend and frontend.. move current .env into backend
+
+======== Some useful git commands ========
+git checkout <branch>     ===> Checksout existing branch
+git checkout -b <branch>      ===> Creates new branch and checks it out
+
+git config --global user.name <Your Name>
+git config --global user.email <Email>
+
+git log   ===> To check all commits
+
+git status ===> To check current branch and see any tracked/untracked files
+
+git add .  ==> Adds all changes onto stage
+
+git add <Specific file> ==> adds only that specific file to stage
+
+git commit -m 'Commit message' ==> Commits changes with the commit message
+
+git commit -am 'Commit message' ==> adds to stage and then commit
+
+git push origin <branch>  ==> To push the latest code in local copy of the branch to the remote origin
+
+git pull ==> pulls the remote changes from github into my local copy
+
+git reset --hard origin/<branch> ====> Resets the code to latest copy of that branch into my local copy
+
+git merge <branch> ==> merges local copy of branch into local copy of the current checked out branch
+
+
+
+Now create dockerfiles for both frontend and backend and give me commands to start frontend and backend servers using docker 
+
+docker run --rm --name atlas-frontend -p 80:5173 -e VITE_API_BASE_URL=http://localhost:8000 atlas-frontend
+
+
+
+==========
+Day 10
+
+https://colab.research.google.com/drive/1gvQDhD9krwJYZ_RvvazpEH6Vhvq5EKOW?usp=sharing
+
+==========
+Day 11
+https://colab.research.google.com/drive/1hrHljBvYKlCPb9ZEhNAM3Jzs1fiD9-w5?usp=sharing
+
+
+=======
+Day 12
+https://colab.research.google.com/drive/1lQ-X_Hg5OvHZXW_RCMj-f0nGTEMmIjWZ?usp=sharing
+
+
+
+======
+Day 13
+https://colab.research.google.com/drive/1EGsjq3rEPAaq2hPz5HCspOVJkKa8okgO?usp=sharing
+
+When using APAC for langsmith
+
+os.environ["LANGCHAIN_ENDPOINT"] = "https://apac.api.smith.langchain.com"
+
+
+===== 
+Day 14
+
+You have tickets data in CSV...
+
+Ingest all tickets in vector store. Use chromadb (install using uv in your vscode)
+
+build a RAG with langchain on this vector store. Implement re-ranker in RAG (v2). Use huggingface for downloading the cross encoder model
+Take input from the command line while runningf the script as argument. Input is the query...
+
+
+
+based on the query: Relevant response shodl be generated by the LLM
+
+
+Use sentence transformer for embedding model
+use cosine similarity for the similarity metric
+
+Need one single standalone script in playground backend folder
+
+https://colab.research.google.com/drive/1DlsDESP9tmHohNToIml8to198SmltAg0?usp=sharing
+
+
+=====
+Day 15
+
+https://colab.research.google.com/drive/16vfRE6BH1LhL_IbkgeB8rRX3HuWAQ1KX?usp=sharing
+
+Based on the provided context, I want a standalone script which i can run with uv command. Should build tools and loops by hand using OpenAI sdk directly OR Langchain sdk
+
+The script must demonstrate stop reason as budget exceeded.
+use same tools viz. calculator, search_kb and lookup_tickets
+
+provide relevant user goal to this hand built agent
+
+Log the budget exceeded reason and further extend it to respond with a fallback
+
+
+create another standalone file to respond to the user goal using tools (search_kb, lookup_tickets, calculator) but this time using langgraph... 
+create graph in code to do the same job instead of using langchain or vanilla hand made tools, loops.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
